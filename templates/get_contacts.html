@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Export Emails | MyApp</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- CSV parser -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-indigo-900 via-slate-900 to-black flex items-center justify-center p-6">
+  <div class="w-full max-w-5xl bg-white/6 backdrop-blur-md rounded-2xl shadow-2xl p-8 border border-white/10">
+    <header class="mb-6 text-center">
+      <h1 class="text-2xl font-semibold text-white">Export Emails</h1>
+      <p class="text-sm text-white/70 mt-1">Paste the email body, set Top K, and preview results before download.</p>
+    </header>
+
+    <!-- Form -->
+    <form method="post" action="/search?csv_output=true" class="space-y-4" id="exportForm">
+      <div>
+        <label for="email_body" class="block text-sm font-medium text-white/80">Email Body</label>
+        <textarea id="email_body" name="query" rows="8" required placeholder="Paste the full email body here..."
+          class="mt-1 w-full px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-indigo-400"></textarea>
+      </div>
+
+      <div>
+        <label for="top_k" class="block text-sm font-medium text-white/80">Top K</label>
+        <input type="number" id="top_k" name="top_k" min="1" value="10" required
+          class="mt-1 w-full px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+      </div>
+
+      <div class="flex items-center gap-3">
+        <button type="submit" class="flex-1 py-3 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-semibold shadow-lg hover:opacity-90 transition">Generate</button>
+        <button id="logoutBtn" type="button" class="px-4 py-3 rounded-xl bg-white/5 text-white/80 text-sm border border-white/8 hover:bg-white/6">Logout</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal -->
+  <div id="resultsModal" class="fixed inset-0 hidden bg-black/70 flex items-center justify-center z-50">
+    <div class="bg-slate-900 rounded-2xl shadow-xl w-11/12 max-w-5xl p-6 border border-white/10 relative">
+      <button id="closeModal" class="absolute top-3 right-3 text-white/70 hover:text-white">&times;</button>
+      <h2 class="text-xl font-semibold text-white mb-4">CSV Preview</h2>
+      <div class="overflow-x-auto max-h-96 border border-white/10 rounded-lg">
+        <table id="csvTable" class="min-w-full text-sm text-left text-white/90"></table>
+      </div>
+      <button id="downloadBtn" class="mt-4 px-5 py-2 rounded-xl bg-gradient-to-r from-green-500 to-emerald-600 text-white font-semibold shadow-lg hover:opacity-90 transition hidden">
+        Download CSV
+      </button>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('exportForm');
+    const modal = document.getElementById('resultsModal');
+    const closeModalBtn = document.getElementById('closeModal');
+    const table = document.getElementById('csvTable');
+    const downloadBtn = document.getElementById('downloadBtn');
+    let csvBlob = null;
+
+    // Parse CSV properly using PapaParse
+    function renderCSVTable(csvText) {
+      const parsed = Papa.parse(csvText.trim(), { header: true });
+      const data = parsed.data;
+      const fields = parsed.meta.fields;
+
+      let html = "<thead><tr>";
+      fields.forEach(col => {
+        html += `<th class="px-4 py-2 border-b border-white/10 sticky top-0 bg-slate-900">${col}</th>`;
+      });
+      html += "</tr></thead><tbody>";
+
+      data.forEach(row => {
+        if (Object.values(row).every(v => v === "")) return; // skip empty rows
+        html += "<tr>";
+        fields.forEach(f => {
+          const val = row[f] || "";
+          html += `
+            <td class="px-4 py-2 border-b border-white/10 max-w-[200px] truncate" title="${val}">
+              ${val}
+            </td>`;
+        });
+        html += "</tr>";
+      });
+
+      html += "</tbody>";
+      table.innerHTML = html;
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const query = document.getElementById('email_body').value.trim();
+      const topK = document.getElementById('top_k').value;
+      if (!query) return;
+
+      const response = await fetch('/search?csv_output=true', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, k: parseInt(topK, 10) })
+      });
+
+      if (!response.ok) {
+        alert('Error generating CSV');
+        return;
+      }
+
+      const csvText = await response.text();
+      renderCSVTable(csvText);
+
+      csvBlob = new Blob([csvText], { type: "text/csv" });
+      downloadBtn.classList.remove('hidden');
+      modal.classList.remove('hidden');
+    });
+
+    downloadBtn.addEventListener('click', () => {
+      if (!csvBlob) return;
+      const url = URL.createObjectURL(csvBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'search_results.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+
+    closeModalBtn.addEventListener('click', () => modal.classList.add('hidden'));
+
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+      try {
+        const res = await fetch('/logout', { method: 'POST' });
+        if (res.ok) {
+          window.location.href = '/login';
+        } else {
+          alert('Logout failed.');
+        }
+      } catch (err) {
+        alert('Network error while logging out.');
+      }
+    });
+  </script>
+</body>
+</html>
